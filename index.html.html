@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Ahorro" />
+<meta name="theme-color" content="#0F140F" />
+<title>Ahorro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #0F140F; }
+  * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+  input::placeholder { opacity: 0.7; }
+  input[type=date], select { color-scheme: dark; }
+  #boot { min-height: 100vh; display: flex; align-items: center; justify-content: center; color: #74806E; font-family: 'Inter', system-ui, sans-serif; font-size: 14px; }
+  @keyframes foxFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+  @keyframes foxBounce { 0%,100% { transform: translateY(0) scale(1); } 30% { transform: translateY(-15px) scale(1.07); } 60% { transform: translateY(-5px) scale(0.97); } }
+  @keyframes fadeInTip { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes confettifall { 0% { transform: translateY(-10px) rotate(0deg); opacity: 1; } 100% { transform: translateY(220px) rotate(720deg); opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="root"><div id="boot">Loading Ahorro…</div></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useCallback, useContext, createContext } = React;
+
+/* ===== THEMES ===== */
+const THEMES = {
+  forest:  { id:"forest", name:"Forest", bg:"#0F140F", card:"#181E16", line:"#2A3327", ink:"#F0EFE6", inkDim:"#A8B2A2", muted:"#74806E", green:"#7FBF8E", brass:"#D6B36A", clay:"#C77A52", brown:"#A8895F", pie:["#D6B36A","#7FBF8E","#A8895F","#C77A52","#83A48A","#8E9A6E","#5C9A8A","#C2A268"] },
+  onyx:    { id:"onyx", name:"Onyx", bg:"#000000", card:"#0C0C0C", line:"#1D1D1D", ink:"#F6F6F4", inkDim:"#A2A2A0", muted:"#6C6C6A", green:"#5FD08A", brass:"#E3BB5C", clay:"#E06A4A", brown:"#BC9C6E", pie:["#E3BB5C","#5FD08A","#BC9C6E","#E06A4A","#8C9AA8","#A88AC0","#5CC0C0","#D4A87A"] },
+  royal:   { id:"royal", name:"Royal", bg:"#0C0E1C", card:"#15182C", line:"#262B47", ink:"#EEF0FA", inkDim:"#A6ABCC", muted:"#727799", green:"#6FC8A6", brass:"#C7A86C", clay:"#D27A92", brown:"#9C86C4", pie:["#9C86C4","#6FC8A6","#C7A86C","#D27A92","#6E8FD2","#C28ACF","#5CB8C0","#D4A87A"] },
+  rosewood:{ id:"rosewood", name:"Rosewood", bg:"#160F11", card:"#1F1518", line:"#33232A", ink:"#F5ECEA", inkDim:"#C0A8AC", muted:"#8E7378", green:"#86C293", brass:"#E0B070", clay:"#D77B6E", brown:"#C58B7A", pie:["#E0B070","#86C293","#C58B7A","#D77B6E","#A88FA0","#C49A6A","#6EA9A0","#D49AB0"] },
+};
+const ThemeCtx = createContext(THEMES.forest);
+const useT = () => useContext(ThemeCtx);
+
+/* ===== HELPERS ===== */
+const SANS = "'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif";
+const MONO = "'IBM Plex Mono', ui-monospace, monospace";
+const fmt = (n) => "Rs." + (Math.round(n) === n ? n.toLocaleString("en-IN") : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+function fmtShort(n){ var a=Math.abs(n); if(a>=10000000)return "Rs."+(n/10000000).toFixed(1)+"Cr"; if(a>=100000)return "Rs."+(n/100000).toFixed(1)+"L"; if(a>=1000)return "Rs."+(n/1000).toFixed(1)+"k"; return "Rs."+Math.round(n); }
+const todayISO = () => new Date().toISOString().slice(0,10);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+
+const DEFAULT = {
+  settings: { razorpayPct:2.0, razorpayGstPct:18, shopifyPct:2.0, startingBalance:0, themeId:"forest", foxName:"Kit", projMonthly:5000, projReturnPct:12, lastBackupISO:"" },
+  sales:[], biz:[], invest:[], personal:[], goals:[],
+};
+const BIZ_CATS = ["Shipping","New stock","Packaging","Marketing","Software","Other"];
+const PERSONAL_CATS = ["Fuel","Food","Shopping","Subscriptions","Health","Travel","Other"];
+const FUNDS = ["Gold BeES","Nifty BeES","Junior BeES","Silver BeES","Stocks","Other"];
+const KEY = "ahorro-tracker-v1";
+
+/* local persistence */
+function loadData(){ try{ var v = localStorage.getItem(KEY); if(v) return JSON.parse(v); }catch(e){} return null; }
+function saveData(d){ try{ localStorage.setItem(KEY, JSON.stringify(d)); return true; }catch(e){ return false; } }
+
+function calcFees(amount, mode, s){
+  var a = Number(amount) || 0;
+  var rzpBase = mode === "online" ? a*(s.razorpayPct/100) : 0;
+  var rzpGst = rzpBase*(s.razorpayGstPct/100);
+  var shopify = a*(s.shopifyPct/100);
+  var fees = rzpBase + rzpGst + shopify;
+  return { rzpBase, rzpGst, shopify, fees, net: a - fees };
+}
+function weekKey(dstr){ var d=new Date(dstr+"T00:00:00"); var day=(d.getDay()+6)%7; d.setDate(d.getDate()-day); return d.toISOString().slice(0,10); }
+const monthKey = (d) => d.slice(0,7);
+const weekLabel = (k) => new Date(k+"T00:00:00").toLocaleDateString("en-IN",{day:"numeric",month:"short"});
+const monthLabel = (k) => { var p=k.split("-"); return new Date(p[0],p[1]-1,1).toLocaleDateString("en-IN",{month:"short",year:"2-digit"}); };
+function monthName(k){ var p=k.split("-"); return new Date(p[0],p[1]-1,1).toLocaleDateString("en-IN",{month:"long"}); }
+function prevMonthKey(k){ var p=k.split("-").map(Number); return new Date(p[0],p[1]-2,1).toISOString().slice(0,7); }
+function inp(T){ return { width:"100%", boxSizing:"border-box", background:T.bg, border:"1px solid "+T.line, borderRadius:10, padding:"12px", color:T.ink, fontSize:16, fontFamily:SANS, outline:"none" }; }
+
+/* ===== ATOMS ===== */
+function Label(props){ var T=useT(); return <div style={Object.assign({fontSize:10.5,letterSpacing:"0.1em",textTransform:"uppercase",color:T.muted,fontFamily:SANS,fontWeight:600,marginBottom:6}, props.style)}>{props.children}</div>; }
+function Money(props){ var T=useT(); return <span style={{fontFamily:MONO,fontSize:props.size||15,color:props.color||T.ink,fontWeight:props.weight||500,fontVariantNumeric:"tabular-nums"}}>{fmt(props.value)}</span>; }
+function Chip(props){ var T=useT(); return <button onClick={props.onClick} style={{padding:"8px 13px",borderRadius:8,fontSize:13,fontFamily:SANS,cursor:"pointer",border:"1px solid "+(props.active?T.ink:T.line),background:props.active?T.ink:"transparent",color:props.active?T.bg:T.inkDim,fontWeight:props.active?600:450,whiteSpace:"nowrap"}}>{props.children}</button>; }
+function Card(props){ var T=useT(); return <div style={Object.assign({background:T.card,border:"1px solid "+T.line,borderRadius:14,padding:16}, props.style)}>{props.children}</div>; }
+
+function Delta(props){
+  var T=useT(); var v=props.value;
+  if(v===0||isNaN(v)) return null;
+  var up=v>0;
+  return <span style={{fontSize:11,fontFamily:MONO,color:up?T.green:T.clay,marginLeft:8}}>{up?"▲":"▼"} {fmtShort(Math.abs(v))}</span>;
+}
+
+function EntryRow(props){
+  var T=useT(); var st=useState(false); var confirm=st[0], setConfirm=st[1];
+  return (
+    <div style={{display:"flex",alignItems:"center",gap:10,padding:"12px 0",borderBottom:"1px solid "+T.line}}>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{color:T.ink,fontSize:13.5,fontFamily:SANS,fontWeight:500,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{props.title}</div>
+        <div style={{color:T.muted,fontSize:12,fontFamily:SANS,marginTop:2}}>{props.sub}</div>
+      </div>
+      <Money value={props.amount} color={props.color} size={13.5} />
+      <button onClick={()=>confirm?props.onDelete():setConfirm(true)} onBlur={()=>setConfirm(false)} style={{background:confirm?T.clay:"transparent",border:"1px solid "+(confirm?T.clay:T.line),color:confirm?"#fff":T.muted,borderRadius:7,padding:"5px 9px",fontSize:12,cursor:"pointer",fontFamily:SANS}}>{confirm?"Sure?":"x"}</button>
+    </div>
+  );
+}
+
+function NavIcon(props){ var T=useT(); return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={props.active?T.ink:T.muted} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={props.d}/></svg>; }
+const ICONS = { home:"M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5", sales:"M4 19V5m0 14h16M8 15v-4m4 4V8m4 7v-6", biz:"M4 8h16v11H4zM9 8V5h6v3", invest:"M4 17l5-6 4 3 7-8M16 6h4v4", personal:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5" };
+
+/* ===== CUSTOM CHARTS (SVG, no deps) ===== */
+function GroupedBars(props){
+  var T=useT();
+  var data=props.data, keys=props.keys, colors=props.colors;
+  if(!data.length) return null;
+  var max=1;
+  data.forEach(d=>keys.forEach(k=>{ if(d[k]>max) max=d[k]; }));
+  var W=Math.max(data.length*64, 280), H=170, pad=24, bw=10, gap=3;
+  var groupW = keys.length*bw + (keys.length-1)*gap;
+  return (
+    <div style={{width:"100%",overflowX:"auto"}}>
+      <svg width={W} height={H+30} style={{display:"block",maxWidth:"100%"}}>
+        {[0.25,0.5,0.75,1].map((f,i)=><line key={i} x1="0" x2={W} y1={pad+(H-pad)*(1-f)} y2={pad+(H-pad)*(1-f)} stroke={T.line} strokeDasharray="3 6"/>)}
+        {data.map((d,gi)=>{
+          var gx = (gi+0.5)*(W/data.length) - groupW/2;
+          return (
+            <g key={gi}>
+              {keys.map((k,ki)=>{
+                var h=(d[k]/max)*(H-pad);
+                var x=gx+ki*(bw+gap);
+                return <rect key={k} x={x} y={H-h} width={bw} height={Math.max(h,0)} rx="3" fill={colors[ki]} />;
+              })}
+              <text x={(gi+0.5)*(W/data.length)} y={H+18} textAnchor="middle" fill={T.muted} fontSize="11" fontFamily={SANS}>{d.name}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function arcPath(cx,cy,r,r2,a0,a1){
+  var x0=cx+r*Math.cos(a0), y0=cy+r*Math.sin(a0);
+  var x1=cx+r*Math.cos(a1), y1=cy+r*Math.sin(a1);
+  var xi1=cx+r2*Math.cos(a1), yi1=cy+r2*Math.sin(a1);
+  var xi0=cx+r2*Math.cos(a0), yi0=cy+r2*Math.sin(a0);
+  var large=(a1-a0)>Math.PI?1:0;
+  return "M"+x0+","+y0+" A"+r+","+r+" 0 "+large+" 1 "+x1+","+y1+" L"+xi1+","+yi1+" A"+r2+","+r2+" 0 "+large+" 0 "+xi0+","+yi0+" Z";
+}
+function Donut(props){
+  var T=useT(); var data=props.data; var colors=props.colors||T.pie;
+  var total=data.reduce((a,d)=>a+d.value,0);
+  if(total<=0) return null;
+  var cx=80, cy=80, r=72, r2=48, ang=-Math.PI/2;
+  var slices=data.map((d,i)=>{ var a0=ang; var a1=ang+(d.value/total)*Math.PI*2; ang=a1; return {d:arcPath(cx,cy,r,r2,a0,a1),c:colors[i%colors.length]}; });
+  return (
+    <div style={{display:"flex",alignItems:"center",gap:16,flexWrap:"wrap"}}>
+      <svg width="160" height="160" style={{flexShrink:0}}>{slices.map((s,i)=><path key={i} d={s.d} fill={s.c} stroke={T.bg} strokeWidth="2"/>)}</svg>
+      <div style={{flex:1,minWidth:120}}>
+        {data.map((d,i)=>(
+          <div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"3px 0"}}>
+            <span style={{width:9,height:9,borderRadius:"50%",background:colors[i%colors.length]}}></span>
+            <span style={{flex:1,color:T.inkDim,fontSize:12,fontFamily:SANS,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{d.name}</span>
+            <span style={{color:T.muted,fontSize:11,fontFamily:MONO}}>{Math.round(d.value/total*100)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LineDuo(props){
+  var T=useT(); var pts=props.pts;
+  if(pts.length<2) return null;
+  var W=300, H=180, padL=44, padB=24, padT=8;
+  var max=1; pts.forEach(p=>{ if(p.Value>max)max=p.Value; if(p.Invested>max)max=p.Invested; });
+  function X(i){ return padL + i*((W-padL)/(pts.length-1)); }
+  function Y(v){ return padT + (1-v/max)*(H-padT-padB); }
+  function poly(key){ return pts.map((p,i)=>X(i)+","+Y(p[key])).join(" "); }
+  return (
+    <svg width="100%" viewBox={"0 0 "+W+" "+H} style={{display:"block"}}>
+      {[0.25,0.5,0.75,1].map((f,i)=><line key={i} x1={padL} x2={W} y1={Y(max*f)} y2={Y(max*f)} stroke={T.line} strokeDasharray="3 6"/>)}
+      {[0.5,1].map((f,i)=><text key={i} x="2" y={Y(max*f)+3} fill={T.muted} fontSize="9" fontFamily={SANS}>{fmtShort(max*f)}</text>)}
+      <polyline points={poly("Invested")} fill="none" stroke={T.brown} strokeWidth="2"/>
+      <polyline points={poly("Value")} fill="none" stroke={T.green} strokeWidth="2.5"/>
+      {pts.map((p,i)=>(i%1===0)?<text key={i} x={X(i)} y={H-6} textAnchor="middle" fill={T.muted} fontSize="10" fontFamily={SANS}>{p.name}</text>:null)}
+    </svg>
+  );
+}
+
+/* ===== FOX ===== */
+function starPath(cx,cy,r,ir,pts){ var p=pts||5,d=""; for(var i=0;i<p*2;i++){ var a=(i*Math.PI/p)-Math.PI/2; var rad=i%2===0?r:ir; d+=(i===0?"M":"L")+(cx+rad*Math.cos(a)).toFixed(2)+","+(cy+rad*Math.sin(a)).toFixed(2);} return d+"Z"; }
+function FoxEyes(props){
+  var c="#2C1A0E", s=props.state;
+  if(s==="broke") return <g><ellipse cx="43" cy="66" rx="6" ry="7" fill={c}/><ellipse cx="77" cy="66" rx="6" ry="7" fill={c}/><circle cx="44.5" cy="63.5" r="2" fill="#fff"/><circle cx="78.5" cy="63.5" r="2" fill="#fff"/><path d="M36 56 Q43 51 50 57" stroke={c} strokeWidth="2.5" fill="none" strokeLinecap="round"/><path d="M70 57 Q77 51 84 56" stroke={c} strokeWidth="2.5" fill="none" strokeLinecap="round"/></g>;
+  if(s==="neutral"||s==="building") return <g><circle cx="43" cy="66" r="7" fill={c}/><circle cx="77" cy="66" r="7" fill={c}/><circle cx="45" cy="63.5" r="2.5" fill="#fff"/><circle cx="79" cy="63.5" r="2.5" fill="#fff"/></g>;
+  if(s==="investing"||s==="ontrack") return <g><path d="M35 73 Q43 59 51 73 Z" fill={c}/><path d="M69 73 Q77 59 85 73 Z" fill={c}/></g>;
+  if(s==="goalhit") return <g><path d={starPath(43,66,9.5,4.5,5)} fill="#E3BB5C"/><path d={starPath(77,66,9.5,4.5,5)} fill="#E3BB5C"/></g>;
+  return null;
+}
+function FoxMouth(props){
+  var c="#2C1A0E", s=props.state;
+  if(s==="broke") return <path d="M50 91 Q60 85 70 91" fill="none" stroke={c} strokeWidth="2.5" strokeLinecap="round"/>;
+  if(s==="neutral") return <path d="M50 90 Q60 90 70 90" fill="none" stroke={c} strokeWidth="2.5" strokeLinecap="round"/>;
+  if(s==="building") return <path d="M50 88 Q60 94 70 88" fill="none" stroke={c} strokeWidth="2.5" strokeLinecap="round"/>;
+  if(s==="investing"||s==="ontrack") return <path d="M47 87 Q60 97 73 87" fill="none" stroke={c} strokeWidth="2.5" strokeLinecap="round"/>;
+  if(s==="goalhit") return <path d="M44 86 Q60 103 76 86" fill="none" stroke={c} strokeWidth="3" strokeLinecap="round"/>;
+  return null;
+}
+var CONF_COLORS=["#C2A268","#6FA37C","#B5654C","#9C7E5C","#83948A","#E8C88A","#7FB297","#D4A87A"];
+function Confetti(){
+  var pieces=useMemo(()=>Array.from({length:24},(_,i)=>({id:i,x:3+Math.random()*94,delay:Math.random()*1.4,dur:1.3+Math.random()*1.1,color:CONF_COLORS[i%CONF_COLORS.length],size:4+Math.random()*5,angle:Math.random()*360})),[]);
+  return <div style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"hidden",borderRadius:14}}>{pieces.map(p=><div key={p.id} style={{position:"absolute",left:p.x+"%",top:0,width:p.size,height:p.size,background:p.color,borderRadius:p.id%3===0?"50%":2,transform:"rotate("+p.angle+"deg)",animation:"confettifall "+p.dur+"s "+p.delay+"s ease-in infinite"}}></div>)}</div>;
+}
+function getCosmetics(invested, goalsHit){ return { scarf:invested>=10000, glasses:invested>=50000, crown:invested>=100000||goalsHit>=1 }; }
+function FoxCharacter(props){
+  var c=props.cosmetics||{}, s=props.state, w=props.size||118, h=w*(128/120);
+  var fc="#C27D4A", fl="#D99A68", face="#EDD9C0", ear="#E8A090";
+  return (
+    <svg width={w} height={h} viewBox="0 0 120 128" style={{overflow:"visible",display:"block"}}>
+      {s==="goalhit" && <circle cx="60" cy="68" r="56" fill="#E3BB5C" opacity="0.07"/>}
+      {s==="goalhit" && <g><polygon points="60,14 44,46 76,46" fill="#C2A268"/><polygon points="60,14 46,42 74,42" fill="#D4B478" opacity="0.45"/><circle cx="60" cy="14" r="5" fill="#B5654C"/><line x1="44" y1="46" x2="76" y2="46" stroke="#9C7E5C" strokeWidth="2.5"/></g>}
+      {c.crown && s!=="goalhit" && <g><path d="M45 38 L47 22 L54 31 L60 19 L66 31 L73 22 L75 38 Z" fill="#E3BB5C" stroke="#B8924A" strokeWidth="1" strokeLinejoin="round"/><circle cx="47" cy="22" r="2.2" fill="#D27A92"/><circle cx="60" cy="19" r="2.5" fill="#6FC8A6"/><circle cx="73" cy="22" r="2.2" fill="#6E8FD2"/></g>}
+      <polygon points="18,56 29,9 51,44" fill={fc}/><polygon points="69,44 91,9 102,56" fill={fc}/>
+      <polygon points="23,51 31,16 47,41" fill={ear}/><polygon points="73,41 89,16 97,51" fill={ear}/>
+      <circle cx="60" cy="70" r="44" fill={fc}/><ellipse cx="60" cy="52" rx="18" ry="11" fill={fl} opacity="0.18"/>
+      <ellipse cx="60" cy="79" rx="30" ry="24" fill={face}/>
+      <circle cx="32" cy="83" r="13" fill="#E8907A" opacity="0.26"/><circle cx="88" cy="83" r="13" fill="#E8907A" opacity="0.26"/>
+      <FoxEyes state={s}/>
+      {c.glasses && s!=="goalhit" && <g stroke="#3B2A1C" strokeWidth="2.2" fill="rgba(150,180,210,0.16)"><rect x="32" y="58" width="20" height="16" rx="6"/><rect x="68" y="58" width="20" height="16" rx="6"/><line x1="52" y1="65" x2="68" y2="65"/></g>}
+      <ellipse cx="60" cy="86" rx="5.5" ry="3.5" fill="#2C1A0E"/><circle cx="62" cy="84.5" r="1.5" fill="#fff" opacity="0.55"/>
+      <FoxMouth state={s}/>
+      {c.scarf && <g><path d="M30 106 Q60 122 90 106 L88 116 Q60 130 32 116 Z" fill="#C2453A"/><path d="M76 116 Q84 128 80 140 Q72 138 70 128 Z" fill="#A23329"/></g>}
+      {s==="broke" && <g transform="translate(95,42)"><path d="M0 13 Q-5 6 0 0 Q5 6 0 13 Z" fill="#7EC8E3" opacity="0.88"/></g>}
+      {(s==="investing"||s==="ontrack"||s==="goalhit") && <g transform="translate(90,98)"><ellipse cx="12" cy="22" rx="11" ry="4.5" fill="#9C7E5C"/><rect x="1" y="15" width="22" height="7" rx="2.5" fill="#B89850"/><ellipse cx="12" cy="15" rx="11" ry="4.5" fill="#D4B478"/><rect x="1" y="8" width="22" height="7" rx="2.5" fill="#B89850"/><ellipse cx="12" cy="8" rx="11" ry="4.5" fill="#D4B478"/></g>}
+    </svg>
+  );
+}
+function getCharMeta(T){ return { broke:{label:"In the Red",color:T.clay,num:0}, neutral:{label:"Just Starting",color:T.muted,num:1}, building:{label:"Building Up",color:T.brown,num:2}, investing:{label:"Growing",color:T.brass,num:3}, ontrack:{label:"On Track",color:T.green,num:4}, goalhit:{label:"Goal Crusher",color:T.brass,num:5} }; }
+var TIPS = {
+  broke:["Spending is outpacing income. Let's find the leaks.","One good week changes the direction. Start today.","Log everything for a month, the truth shows up fast.","Cut one recurring cost you forgot you were paying.","Red isn't failure, it's data. Now you can act on it.","Before any buy, ask: need, or just want?","Small wins stack. Bring in one extra sale this week.","A budget is just telling your money where to go."],
+  neutral:["Log your first sale or expense to begin.","Even Rs.500 invested today compounds for years.","Set a goal in the Invest tab and watch me level up!","Track first, optimise later. Just start logging.","The best day to start was yesterday. Next best is now.","Consistency beats any clever trick over 5 years.","Pick one fund and make it a habit, not a one-time thing.","Future-you is built by the small moves present-you makes."],
+  building:["Positive net worth! Now put some of it to work.","Try investing 10-15% of each sale automatically.","Set an investment goal, I'll evolve when you hit it.","Cash sitting idle quietly loses to inflation. Deploy some.","Pay yourself first: invest before you spend.","An emergency fund of 3-6 months buys you peace.","Rupee-cost averaging beats trying to time the market.","You're in the green. Protect it, then grow it."],
+  investing:["Consistency beats intensity. Keep the SIPs going.","Gold BeES plus Nifty BeES is a solid, simple base.","You're building real wealth. Don't stop now.","Don't check prices daily, check your habits weekly.","Boring and steady is how most wealth gets made.","Reinvest, don't withdraw. Let compounding cook.","Diversify a little: gold, index, maybe some bluechips.","Every contribution is a brick. Keep laying them."],
+  ontrack:["More than halfway there. The hard part is done.","Your portfolio is compounding while you sleep.","One more push and you hit the goal.","Momentum is on your side now, ride it.","This is the stretch where most people quit. Not you.","Stay the course, you can already see the finish line.","Don't get fancy now, the simple plan is working.","You turned an idea into a number on a chart. Respect."],
+  goalhit:["Goal achieved! Time to set a bigger one.","This is what consistent effort looks like.","From zero to goal, that's YOUR work.","Celebrate it, then raise the bar. You've got proof now.","You did the boring thing long enough to win. Legend.","One goal down. Imagine five years of this.","Take the screenshot. This milestone is worth keeping.","Now reinvest the momentum into the next target."],
+};
+function getCharState(totals, goals){
+  if(!totals) return "neutral";
+  var busy = totals.grossSales>0||totals.biz>0||totals.invested>0||totals.personal>0;
+  if(!busy) return "neutral";
+  if(totals.netWorth<0) return "broke";
+  if(goals && goals.length>0){ var tt=goals.reduce((a,g)=>a+g.target,0); if(tt>0){ var p=totals.invested/tt; if(p>=1)return "goalhit"; if(p>=0.5)return "ontrack"; } }
+  if(totals.invested>0) return "investing";
+  if(totals.netWorth>0) return "building";
+  return "neutral";
+}
+function dailyReaction(data, name){
+  var t=todayISO();
+  var sc=data.sales.filter(x=>x.date===t);
+  var scNet=sc.reduce((a,x)=>a+calcFees(x.amount,x.mode,data.settings).net,0);
+  var inv=data.invest.filter(x=>x.date===t).reduce((a,x)=>a+x.amount,0);
+  var spend=data.biz.concat(data.personal).filter(x=>x.date===t).reduce((a,x)=>a+x.amount,0);
+  var seed=new Date().getDate();
+  var pick=(arr)=>arr[seed%arr.length];
+  if(inv>0) return pick([name+" watched you invest "+fmtShort(inv)+" today. Future-you says thanks!","Invested "+fmtShort(inv)+" today. That's a brick in the wall.",name+" is proud, you fed the portfolio "+fmtShort(inv)+" today."]);
+  if(sc.length>0) return pick([sc.length+(sc.length===1?" sale":" sales")+" today, "+fmtShort(scNet)+" kept. Keep it rolling!","Cha-ching, "+sc.length+(sc.length===1?" order":" orders")+" in today. "+name+" approves.","Busy one, "+sc.length+" sales logged. Nice work today."]);
+  if(spend>0) return pick(["Logged "+fmtShort(spend)+" of spending today. Staying aware is the win.",name+" noticed "+fmtShort(spend)+" out today. Tracked, not ignored."]);
+  return null;
+}
+
+function MascotCard(props){
+  var T=useT(); var st=useState(0); var tipIdx=st[0], setTipIdx=st[1];
+  var charState=props.charState, totals=props.totals, goals=props.goals, foxName=props.foxName, cosmetics=props.cosmetics, data=props.data;
+  var meta=getCharMeta(T)[charState]; var tips=TIPS[charState];
+  var totalTarget=goals&&goals.length>0?goals.reduce((a,g)=>a+g.target,0):0;
+  var progress=totalTarget>0?Math.min(totals.invested/totalTarget,1):0;
+  var reaction=dailyReaction(data, foxName);
+  useEffect(()=>{ setTipIdx(Math.floor(Math.random()*tips.length)); },[charState]);
+  useEffect(()=>{ var t=setInterval(()=>setTipIdx(i=>(i+1)%tips.length),6000); return ()=>clearInterval(t); },[charState,tips.length]);
+  var next=()=>setTipIdx(i=>(i+1)%tips.length);
+  var cosmeticList=[{key:"scarf",label:"Scarf",at:"10k",on:cosmetics.scarf},{key:"glasses",label:"Glasses",at:"50k",on:cosmetics.glasses},{key:"crown",label:"Crown",at:"1L",on:cosmetics.crown}];
+  return (
+    <div style={{position:"relative",overflow:"hidden"}}>
+      <Card style={{padding:"20px 16px 16px",background:"radial-gradient(120% 80% at 50% 0%, "+meta.color+"1F 0%, "+T.card+" 60%)"}}>
+        {charState==="goalhit" && <Confetti/>}
+        <div style={{display:"flex",justifyContent:"center"}}>
+          <button onClick={next} style={{background:"none",border:"none",cursor:"pointer",padding:0}}>
+            <div style={{animation:charState==="goalhit"?"foxBounce 0.85s ease-in-out infinite":"foxFloat 3.8s ease-in-out infinite"}}><FoxCharacter state={charState} cosmetics={cosmetics} size={156}/></div>
+          </button>
+        </div>
+        <div style={{display:"flex",justifyContent:"center",alignItems:"center",gap:9,marginTop:10,flexWrap:"wrap"}}>
+          <span style={{fontFamily:SANS,fontSize:18,fontWeight:700,color:T.ink}}>{foxName}</span>
+          <span style={{fontFamily:MONO,fontSize:11,color:T.muted}}>Lv.{meta.num}</span>
+          <span style={{background:meta.color+"22",border:"1px solid "+meta.color+"55",color:meta.color,borderRadius:6,padding:"3px 9px",fontSize:10.5,fontFamily:SANS,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase"}}>{meta.label}</span>
+        </div>
+        {totalTarget>0 && <div style={{marginTop:14,maxWidth:360,marginLeft:"auto",marginRight:"auto"}}>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}><span style={{fontSize:11,fontFamily:SANS,color:T.muted}}>Investment goal</span><span style={{fontSize:11,fontFamily:MONO,color:meta.color}}>{Math.round(progress*100)}%</span></div>
+          <div style={{height:6,background:T.line,borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:(progress*100)+"%",background:meta.color,borderRadius:99,maxWidth:"100%"}}></div></div>
+        </div>}
+        {reaction && <div style={{marginTop:14,background:meta.color+"18",border:"1px solid "+meta.color+"33",borderRadius:10,padding:"9px 12px",textAlign:"center"}}><span style={{fontSize:12,fontFamily:SANS,color:T.ink,fontWeight:500}}>{reaction}</span></div>}
+        <div key={tipIdx} style={{animation:"fadeInTip 0.25s ease",fontSize:12.5,fontFamily:SANS,color:T.inkDim,lineHeight:1.55,textAlign:"center",marginTop:12,minHeight:36,padding:"0 6px"}}>{tips[tipIdx]}</div>
+        <div style={{display:"flex",justifyContent:"center",gap:8,marginTop:14,flexWrap:"wrap"}}>
+          {cosmeticList.map(cm=><div key={cm.key} style={{display:"flex",alignItems:"center",gap:5,background:cm.on?meta.color+"1A":"transparent",border:"1px solid "+(cm.on?meta.color+"55":T.line),borderRadius:8,padding:"5px 9px"}}><span style={{fontSize:13,opacity:cm.on?1:0.4}}>{cm.key==="scarf"?"🧣":cm.key==="glasses"?"👓":"👑"}</span><span style={{fontSize:10.5,fontFamily:SANS,color:cm.on?T.ink:T.muted,fontWeight:cm.on?600:450}}>{cm.on?cm.label:cm.at}</span></div>)}
+        </div>
+        <div style={{display:"flex",gap:5,marginTop:14,justifyContent:"center"}}>
+          {Object.keys(getCharMeta(T)).map(k=>{ var v=getCharMeta(T)[k]; return <div key={k} style={{width:charState===k?22:7,height:6,borderRadius:99,background:charState===k?v.color:T.line}}></div>; })}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ===== APP ===== */
+function App(){
+  var st=useState(null); var data=st[0], setData=st[1];
+  var ts=useState("home"); var tab=ts[0], setTab=ts[1];
+  var ss=useState("idle"); var saveState=ss[0], setSaveState=ss[1];
+  var sh=useState(false); var showSettings=sh[0], setShowSettings=sh[1];
+
+  useEffect(()=>{
+    var loaded=loadData();
+    if(loaded) setData(Object.assign({},DEFAULT,loaded,{settings:Object.assign({},DEFAULT.settings,loaded.settings||{}),goals:loaded.goals||[]}));
+    else setData(DEFAULT);
+  },[]);
+
+  var persist=useCallback((next)=>{
+    setData(next); setSaveState("saving");
+    var ok=saveData(next);
+    setSaveState("saved");
+    setTimeout(()=>setSaveState("idle"),1200);
+  },[]);
+
+  function add(list,item){ persist(Object.assign({},data,{[list]:[item].concat(data[list])})); }
+  function remove(list,id){ persist(Object.assign({},data,{[list]:data[list].filter(x=>x.id!==id)})); }
+  function addGoal(g){ persist(Object.assign({},data,{goals:(data.goals||[]).concat([g])})); }
+  function removeGoal(id){ persist(Object.assign({},data,{goals:(data.goals||[]).filter(g=>g.id!==id)})); }
+  function updateSettings(patch){ persist(Object.assign({},data,{settings:Object.assign({},data.settings,patch)})); }
+
+  var totals=useMemo(()=>{
+    if(!data) return null;
+    var s=data.settings;
+    var grossSales=data.sales.reduce((a,x)=>a+x.amount,0);
+    var totalFees=data.sales.reduce((a,x)=>a+calcFees(x.amount,x.mode,s).fees,0);
+    var netSales=grossSales-totalFees;
+    var biz=data.biz.reduce((a,x)=>a+x.amount,0);
+    var personal=data.personal.reduce((a,x)=>a+x.amount,0);
+    var invested=data.invest.reduce((a,x)=>a+x.amount,0);
+    var netWorth=s.startingBalance+netSales-biz-personal;
+    return {grossSales,totalFees,netSales,biz,personal,invested,netWorth,cash:netWorth-invested};
+  },[data]);
+
+  var T=(data&&THEMES[data.settings.themeId])||THEMES.forest;
+  if(!data) return <div style={{minHeight:"100vh",background:THEMES.forest.bg}}></div>;
+
+  var goals=data.goals||[];
+  var charState=getCharState(totals,goals);
+  var goalsHit=goals.filter(g=>totals.invested>=g.target).length;
+  var cosmetics=getCosmetics(totals.invested,goalsHit);
+
+  return (
+    <ThemeCtx.Provider value={T}>
+      <div style={{minHeight:"100vh",background:T.bg,paddingBottom:92}}>
+        <div style={{padding:"max(14px, env(safe-area-inset-top)) 18px 0",display:"flex",justifyContent:"flex-end",alignItems:"center",gap:10}}>
+          <span style={{fontSize:11,fontFamily:SANS,color:T.muted}}>{saveState==="saving"?"Saving...":saveState==="saved"?"Saved":""}</span>
+          <button onClick={()=>setShowSettings(true)} style={{background:"transparent",border:"1px solid "+T.line,borderRadius:9,padding:"6px 10px",cursor:"pointer",lineHeight:0}}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={T.inkDim} strokeWidth="1.7" strokeLinecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+
+        <div style={{padding:"8px 18px"}}>
+          {tab==="home" && <Home data={data} totals={totals} charState={charState} goals={goals} foxName={data.settings.foxName} cosmetics={cosmetics}/>}
+          {tab==="sales" && <Sales data={data} add={add} remove={remove}/>}
+          {tab==="biz" && <ExpenseSection title="Business expenses" subtitle="Shipping, stock, packaging." list="biz" cats={BIZ_CATS} data={data} add={add} remove={remove} color={T.clay}/>}
+          {tab==="invest" && <Invest data={data} add={add} remove={remove} totals={totals} addGoal={addGoal} removeGoal={removeGoal} updateSettings={updateSettings}/>}
+          {tab==="personal" && <ExpenseSection title="Personal expenses" subtitle="Fuel, food, shopping." list="personal" cats={PERSONAL_CATS} data={data} add={add} remove={remove} color={T.brown}/>}
+        </div>
+
+        <div style={{position:"fixed",bottom:0,left:0,right:0,background:T.card,borderTop:"1px solid "+T.line,display:"flex",justifyContent:"space-around",padding:"10px 6px calc(10px + env(safe-area-inset-bottom))"}}>
+          {[["home","Overview"],["sales","Sales"],["biz","Business"],["invest","Invest"],["personal","Personal"]].map(pair=>(
+            <button key={pair[0]} onClick={()=>setTab(pair[0])} style={{background:"transparent",border:"none",cursor:"pointer",flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+              <NavIcon d={ICONS[pair[0]]} active={tab===pair[0]}/>
+              <div style={{fontSize:10,fontFamily:SANS,color:tab===pair[0]?T.ink:T.muted,fontWeight:tab===pair[0]?600:450}}>{pair[1]}</div>
+            </button>
+          ))}
+        </div>
+
+        {showSettings && <Settings data={data} persist={persist} updateSettings={updateSettings} close={()=>setShowSettings(false)}/>}
+      </div>
+    </ThemeCtx.Provider>
+  );
+}
+
+function MonthlyPnL(props){
+  var T=useT(); var data=props.data;
+  var tk=monthKey(todayISO()), pk=prevMonthKey(tk);
+  function agg(mk){
+    var netSales=data.sales.filter(x=>monthKey(x.date)===mk).reduce((a,x)=>a+calcFees(x.amount,x.mode,data.settings).net,0);
+    var biz=data.biz.filter(x=>monthKey(x.date)===mk).reduce((a,x)=>a+x.amount,0);
+    var personal=data.personal.filter(x=>monthKey(x.date)===mk).reduce((a,x)=>a+x.amount,0);
+    return {netSales,biz,personal,profit:netSales-biz,saved:netSales-biz-personal};
+  }
+  var now=agg(tk), prev=agg(pk);
+  var margin=now.netSales>0?(now.profit/now.netSales)*100:0;
+  var Row=(p)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0"}}><span style={{color:p.dim?T.muted:T.inkDim,fontSize:13,fontFamily:SANS}}>{p.label}</span><span style={{display:"flex",alignItems:"center"}}><Money value={p.value} color={p.color} size={p.bold?15:13.5} weight={p.bold?600:500}/>{p.delta!==undefined && <Delta value={p.delta}/>}</span></div>;
+  return (
+    <Card>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+        <Label style={{marginBottom:0}}>This month · {monthName(tk)}</Label>
+        <span style={{fontSize:11,fontFamily:MONO,fontWeight:600,color:margin>=0?T.green:T.clay,background:(margin>=0?T.green:T.clay)+"1A",borderRadius:6,padding:"3px 8px"}}>{Math.round(margin)}% margin</span>
+      </div>
+      <Row label="Net sales" value={now.netSales} color={T.green}/>
+      <Row label="Business costs" value={-now.biz} color={T.clay}/>
+      <div style={{borderTop:"1px solid "+T.line,margin:"2px 0"}}></div>
+      <Row label="Gross profit" value={now.profit} color={now.profit>=0?T.brass:T.clay} bold delta={now.profit-prev.profit}/>
+      <Row label="Personal spend" value={-now.personal} color={T.brown} dim/>
+      <div style={{borderTop:"1px solid "+T.line,margin:"2px 0"}}></div>
+      <Row label="Net saved" value={now.saved} color={now.saved>=0?T.ink:T.clay} bold/>
+      <div style={{marginTop:8,fontSize:11,fontFamily:SANS,color:T.muted}}>Delta shown vs {monthName(pk)}.</div>
+    </Card>
+  );
+}
+
+function Home(props){
+  var T=useT(); var data=props.data, totals=props.totals;
+  var ps=useState("weekly"); var period=ps[0], setPeriod=ps[1];
+  var series=useMemo(()=>{
+    var b={}; var kf=period==="weekly"?weekKey:monthKey;
+    function put(date,field,val){ var k=kf(date); if(!b[k])b[k]={k,Income:0,Spending:0,Invested:0}; b[k][field]+=val; }
+    data.sales.forEach(x=>put(x.date,"Income",calcFees(x.amount,x.mode,data.settings).net));
+    data.biz.forEach(x=>put(x.date,"Spending",x.amount));
+    data.personal.forEach(x=>put(x.date,"Spending",x.amount));
+    data.invest.forEach(x=>put(x.date,"Invested",x.amount));
+    var keys=Object.keys(b).sort();
+    var last=period==="weekly"?keys.slice(-8):keys.slice(-6);
+    return last.map(k=>Object.assign({},b[k],{name:period==="weekly"?weekLabel(k):monthLabel(k)}));
+  },[data,period]);
+  var spendPie=useMemo(()=>{
+    var m={}; data.biz.forEach(x=>{m[x.category]=(m[x.category]||0)+x.amount;}); data.personal.forEach(x=>{m[x.category]=(m[x.category]||0)+x.amount;});
+    return Object.keys(m).map(k=>({name:k,value:m[k]})).sort((a,b)=>b.value-a.value);
+  },[data]);
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <MascotCard charState={props.charState} totals={totals} goals={props.goals} foxName={props.foxName} cosmetics={props.cosmetics} data={data}/>
+      <Card style={{padding:"20px 18px"}}>
+        <Label>Net worth</Label>
+        <div style={{fontFamily:MONO,fontWeight:600,fontSize:34,color:T.ink,lineHeight:1.1,letterSpacing:"-0.02em",fontVariantNumeric:"tabular-nums"}}>{fmt(totals.netWorth)}</div>
+        <div style={{display:"flex",marginTop:16,borderTop:"1px solid "+T.line,paddingTop:14}}>
+          <div style={{flex:1}}><Label>Cash</Label><Money value={totals.cash} color={totals.cash<0?T.clay:T.ink}/></div>
+          <div style={{width:1,background:T.line,margin:"0 16px"}}></div>
+          <div style={{flex:1}}><Label>Invested</Label><Money value={totals.invested} color={T.brass}/></div>
+        </div>
+      </Card>
+      <MonthlyPnL data={data}/>
+      <Card style={{padding:"6px 16px"}}>
+        <div style={{padding:"10px 0 2px"}}><Label style={{marginBottom:0}}>All time</Label></div>
+        {[["Net sales",totals.netSales,T.green],["Business spend",totals.biz,T.clay],["Personal spend",totals.personal,T.brown]].map((row,i,arr)=>(
+          <div key={row[0]} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"13px 0",borderBottom:i<arr.length-1?"1px solid "+T.line:"none"}}>
+            <span style={{color:T.inkDim,fontSize:13.5,fontFamily:SANS,fontWeight:450}}>{row[0]}</span><Money value={row[1]} color={row[2]} size={14}/>
+          </div>
+        ))}
+      </Card>
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+          <Label style={{marginBottom:0}}>Cash flow</Label>
+          <div style={{display:"flex",gap:6}}><Chip active={period==="weekly"} onClick={()=>setPeriod("weekly")}>Weekly</Chip><Chip active={period==="monthly"} onClick={()=>setPeriod("monthly")}>Monthly</Chip></div>
+        </div>
+        {series.length===0?<div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"26px 0",textAlign:"center"}}>Log a sale or expense to see your trend.</div>:<GroupedBars data={series} keys={["Income","Spending","Invested"]} colors={[T.green,T.clay,T.brass]}/>}
+        <div style={{display:"flex",gap:16,marginTop:10,justifyContent:"center"}}>
+          {[["Income",T.green],["Spending",T.clay],["Invested",T.brass]].map(p=><div key={p[0]} style={{display:"flex",alignItems:"center",gap:5,color:T.muted,fontSize:11,fontFamily:SANS}}><span style={{width:8,height:8,borderRadius:2,background:p[1]}}></span>{p[0]}</div>)}
+        </div>
+      </Card>
+      <Card>
+        <Label>Spending breakdown</Label>
+        {spendPie.length===0?<div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"26px 0",textAlign:"center"}}>No expenses logged yet.</div>:<Donut data={spendPie}/>}
+      </Card>
+    </div>
+  );
+}
+
+function RL(props){ return <div style={{display:"flex",justifyContent:"space-between",padding:"3px 0",color:props.color,fontWeight:props.bold?600:400}}><span>{props.name}</span><span>{props.val<0?"-"+fmt(-props.val):fmt(props.val)}</span></div>; }
+
+function Sales(props){
+  var T=useT(); var data=props.data;
+  var a1=useState(""), amount=a1[0], setAmount=a1[1];
+  var d1=useState(todayISO()), date=d1[0], setDate=d1[1];
+  var n1=useState(""), note=n1[0], setNote=n1[1];
+  var f=calcFees(amount,"online",data.settings); var valid=Number(amount)>0;
+  function submit(){ if(!valid)return; props.add("sales",{id:uid(),date,amount:Number(amount),mode:"online",note:note.trim()}); setAmount(""); setNote(""); }
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <Card>
+        <div style={{fontFamily:SANS,fontSize:16,fontWeight:600,color:T.ink,marginBottom:2}}>Log a sale</div>
+        <div style={{color:T.muted,fontSize:12.5,fontFamily:SANS,marginBottom:14}}>Fees deducted automatically.</div>
+        <Label>Sale amount</Label>
+        <input inputMode="decimal" type="number" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0" style={Object.assign({},inp(T),{fontFamily:MONO,fontSize:19})}/>
+        <div style={{display:"flex",flexDirection:"column",gap:12,marginTop:12}}>
+          <div><Label>Date</Label><input type="date" value={date} onChange={e=>setDate(e.target.value)} style={inp(T)}/></div>
+          <div><Label>Note</Label><input value={note} onChange={e=>setNote(e.target.value)} placeholder="Order #" style={inp(T)}/></div>
+        </div>
+        {valid && <div style={{marginTop:14,background:T.bg,border:"1px solid "+T.line,borderRadius:10,padding:14,fontFamily:MONO,fontSize:12.5}}>
+          <RL name="Gross sale" val={Number(amount)} color={T.ink}/>
+          <RL name={"Razorpay "+data.settings.razorpayPct+"%"} val={-f.rzpBase} color={T.inkDim}/>
+          {f.rzpGst>0 && <RL name={"GST on fee "+data.settings.razorpayGstPct+"%"} val={-f.rzpGst} color={T.inkDim}/>}
+          {data.settings.shopifyPct>0 && <RL name={"Shopify "+data.settings.shopifyPct+"%"} val={-f.shopify} color={T.inkDim}/>}
+          <div style={{borderTop:"1px solid "+T.line,margin:"8px 0"}}></div>
+          <RL name="Net" val={f.net} color={T.green} bold/>
+        </div>}
+        <button onClick={submit} disabled={!valid} style={{marginTop:14,width:"100%",padding:14,borderRadius:10,border:"none",cursor:valid?"pointer":"default",background:valid?T.ink:T.line,color:valid?T.bg:T.muted,fontWeight:600,fontSize:14.5,fontFamily:SANS}}>{valid?"Add sale · net "+fmt(f.net):"Add sale"}</button>
+      </Card>
+      <Card>
+        <Label>Sales history</Label>
+        {data.sales.length===0 && <div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"16px 0",textAlign:"center"}}>No sales recorded yet.</div>}
+        {data.sales.map(x=>{ var fx=calcFees(x.amount,x.mode,data.settings); return <EntryRow key={x.id} title={fmt(x.amount)+(x.note?" · "+x.note:"")} sub={x.date+" · fees "+fmt(fx.fees)} amount={fx.net} color={T.green} onDelete={()=>props.remove("sales",x.id)}/>; })}
+      </Card>
+    </div>
+  );
+}
+
+function ExpenseSection(props){
+  var T=useT(); var data=props.data, list=props.list, cats=props.cats, color=props.color;
+  var a1=useState(""), amount=a1[0], setAmount=a1[1];
+  var c1=useState(cats[0]), cat=c1[0], setCat=c1[1];
+  var d1=useState(todayISO()), date=d1[0], setDate=d1[1];
+  var n1=useState(""), note=n1[0], setNote=n1[1];
+  var valid=Number(amount)>0;
+  function submit(){ if(!valid)return; props.add(list,{id:uid(),date,amount:Number(amount),category:cat,note:note.trim()}); setAmount(""); setNote(""); }
+  var pie=useMemo(()=>{ var m={}; data[list].forEach(x=>{m[x.category]=(m[x.category]||0)+x.amount;}); return Object.keys(m).map(k=>({name:k,value:m[k]})).sort((a,b)=>b.value-a.value); },[data,list]);
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <Card>
+        <div style={{fontFamily:SANS,fontSize:16,fontWeight:600,color:T.ink,marginBottom:2}}>{props.title}</div>
+        <div style={{color:T.muted,fontSize:12.5,fontFamily:SANS,marginBottom:14}}>{props.subtitle}</div>
+        <Label>Amount</Label>
+        <input inputMode="decimal" type="number" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0" style={Object.assign({},inp(T),{fontFamily:MONO,fontSize:19})}/>
+        <div style={{display:"flex",gap:8,margin:"12px 0",flexWrap:"wrap"}}>{cats.map(c=><Chip key={c} active={cat===c} onClick={()=>setCat(c)}>{c}</Chip>)}</div>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div><Label>Date</Label><input type="date" value={date} onChange={e=>setDate(e.target.value)} style={inp(T)}/></div>
+          <div><Label>Note</Label><input value={note} onChange={e=>setNote(e.target.value)} placeholder="Optional" style={inp(T)}/></div>
+        </div>
+        <button onClick={submit} disabled={!valid} style={{marginTop:14,width:"100%",padding:14,borderRadius:10,border:"none",cursor:valid?"pointer":"default",background:valid?T.ink:T.line,color:valid?T.bg:T.muted,fontWeight:600,fontSize:14.5,fontFamily:SANS}}>Add expense</button>
+      </Card>
+      {pie.length>0 && <Card><Label>Breakdown</Label><Donut data={pie}/></Card>}
+      <Card>
+        <Label>History</Label>
+        {data[list].length===0 && <div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"16px 0",textAlign:"center"}}>Nothing logged yet.</div>}
+        {data[list].map(x=><EntryRow key={x.id} title={x.category+(x.note?" · "+x.note:"")} sub={x.date} amount={x.amount} color={color} onDelete={()=>props.remove(list,x.id)}/>)}
+      </Card>
+    </div>
+  );
+}
+
+function ProjectionCard(props){
+  var T=useT(); var data=props.data, totals=props.totals;
+  var m1=useState(String(data.settings.projMonthly)), monthly=m1[0], setMonthly=m1[1];
+  var r1=useState(String(data.settings.projReturnPct)), ret=r1[0], setRet=r1[1];
+  var m=Number(monthly)||0, r=Number(ret)||0;
+  var pts=useMemo(()=>{
+    var rate=(r/100)/12, value=totals.invested, contrib=totals.invested;
+    var out=[{name:"Now",Value:Math.round(value),Invested:Math.round(contrib)}];
+    for(var i=1;i<=60;i++){ value=value*(1+rate)+m; contrib+=m; if(i%12===0) out.push({name:"Yr "+(i/12),Value:Math.round(value),Invested:Math.round(contrib)}); }
+    return out;
+  },[m,r,totals.invested]);
+  var last=pts[pts.length-1], growth=last.Value-last.Invested;
+  function commit(){ props.updateSettings({projMonthly:m,projReturnPct:r}); }
+  return (
+    <Card>
+      <Label>5-year projection</Label>
+      <div style={{color:T.muted,fontSize:12,fontFamily:SANS,marginBottom:12}}>If you keep investing at this pace.</div>
+      <div style={{display:"flex",gap:10,marginBottom:14}}>
+        <div style={{flex:1}}><Label>Monthly SIP</Label><input inputMode="decimal" type="number" value={monthly} onChange={e=>setMonthly(e.target.value)} onBlur={commit} style={Object.assign({},inp(T),{fontFamily:MONO})}/></div>
+        <div style={{flex:1}}><Label>Return % / yr</Label><input inputMode="decimal" type="number" value={ret} onChange={e=>setRet(e.target.value)} onBlur={commit} style={Object.assign({},inp(T),{fontFamily:MONO})}/></div>
+      </div>
+      <LineDuo pts={pts}/>
+      <div style={{display:"flex",gap:14,marginTop:8,justifyContent:"center"}}>
+        <div style={{display:"flex",alignItems:"center",gap:5,color:T.muted,fontSize:11,fontFamily:SANS}}><span style={{width:8,height:8,borderRadius:2,background:T.brown}}></span>Invested</div>
+        <div style={{display:"flex",alignItems:"center",gap:5,color:T.muted,fontSize:11,fontFamily:SANS}}><span style={{width:8,height:8,borderRadius:2,background:T.green}}></span>Value</div>
+      </div>
+      <div style={{display:"flex",gap:10,marginTop:14}}>
+        <div style={{flex:1,background:T.bg,border:"1px solid "+T.line,borderRadius:10,padding:12}}><div style={{fontSize:10.5,fontFamily:SANS,color:T.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:4}}>In 5 years</div><Money value={last.Value} color={T.green} size={17} weight={600}/></div>
+        <div style={{flex:1,background:T.bg,border:"1px solid "+T.line,borderRadius:10,padding:12}}><div style={{fontSize:10.5,fontFamily:SANS,color:T.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:4}}>Pure growth</div><Money value={growth} color={T.brass} size={17} weight={600}/></div>
+      </div>
+      <div style={{marginTop:8,fontSize:11,fontFamily:SANS,color:T.muted}}>Estimate only. Real returns vary year to year.</div>
+    </Card>
+  );
+}
+
+function Invest(props){
+  var T=useT(); var data=props.data, totals=props.totals;
+  var a1=useState(""), amount=a1[0], setAmount=a1[1];
+  var f1=useState(FUNDS[0]), fund=f1[0], setFund=f1[1];
+  var d1=useState(todayISO()), date=d1[0], setDate=d1[1];
+  var n1=useState(""), note=n1[0], setNote=n1[1];
+  var g1=useState(false), showGF=g1[0], setShowGF=g1[1];
+  var gn=useState(""), gName=gn[0], setGName=gn[1];
+  var gt=useState(""), gTarget=gt[0], setGTarget=gt[1];
+  var valid=Number(amount)>0; var gValid=gName.trim().length>0&&Number(gTarget)>0;
+  function submit(){ if(!valid)return; props.add("invest",{id:uid(),date,amount:Number(amount),fund,note:note.trim()}); setAmount(""); setNote(""); }
+  function submitGoal(){ if(!gValid)return; props.addGoal({id:uid(),name:gName.trim(),target:Number(gTarget)}); setGName(""); setGTarget(""); setShowGF(false); }
+  var alloc=useMemo(()=>{ var m={}; data.invest.forEach(x=>{m[x.fund]=(m[x.fund]||0)+x.amount;}); return Object.keys(m).map(k=>({name:k,value:m[k]})).sort((a,b)=>b.value-a.value); },[data]);
+  var goals=data.goals||[]; var totalTarget=goals.reduce((a,g)=>a+g.target,0);
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <Card style={{padding:"20px 18px"}}>
+        <Label>Total invested</Label>
+        <div style={{fontFamily:MONO,fontWeight:600,fontSize:30,color:T.brass,fontVariantNumeric:"tabular-nums"}}>{fmt(totals.invested)}</div>
+        {totalTarget>0 && <div style={{marginTop:12}}>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:5}}><span style={{fontSize:12,fontFamily:SANS,color:T.muted}}>Overall goal · {fmt(totalTarget)}</span><span style={{fontSize:12,fontFamily:MONO,color:T.brass}}>{Math.min(Math.round(totals.invested/totalTarget*100),100)}%</span></div>
+          <div style={{height:6,background:T.line,borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:Math.min(totals.invested/totalTarget*100,100)+"%",background:T.brass,borderRadius:99}}></div></div>
+        </div>}
+      </Card>
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+          <Label style={{marginBottom:0}}>Goals</Label>
+          <button onClick={()=>setShowGF(!showGF)} style={{background:"transparent",border:"1px solid "+T.line,color:T.inkDim,borderRadius:7,padding:"5px 11px",fontSize:12,cursor:"pointer",fontFamily:SANS}}>{showGF?"Cancel":"+ Add goal"}</button>
+        </div>
+        {showGF && <div style={{background:T.bg,border:"1px solid "+T.line,borderRadius:10,padding:14,marginBottom:12}}>
+          <div style={{marginBottom:10}}><Label>Goal name</Label><input value={gName} onChange={e=>setGName(e.target.value)} placeholder="e.g. Gold portfolio" style={inp(T)}/></div>
+          <div><Label>Target amount</Label><input inputMode="decimal" type="number" value={gTarget} onChange={e=>setGTarget(e.target.value)} placeholder="0" style={Object.assign({},inp(T),{fontFamily:MONO})}/></div>
+          <button onClick={submitGoal} disabled={!gValid} style={{marginTop:12,width:"100%",padding:12,borderRadius:9,border:"none",cursor:gValid?"pointer":"default",background:gValid?T.brass:T.line,color:gValid?"#1A150C":T.muted,fontWeight:600,fontSize:13.5,fontFamily:SANS}}>Save goal</button>
+        </div>}
+        {goals.length===0?<div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"12px 0",textAlign:"center"}}>Set a goal and watch your fox evolve</div>:goals.map(g=>{
+          var prog=Math.min(totals.invested/g.target,1);
+          return <div key={g.id} style={{padding:"12px 0",borderBottom:"1px solid "+T.line}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+              <span style={{color:T.ink,fontSize:13.5,fontFamily:SANS,fontWeight:500}}>{g.name}</span>
+              <div style={{display:"flex",alignItems:"center",gap:10}}><span style={{color:prog>=1?T.green:T.brass,fontFamily:MONO,fontSize:13}}>{Math.round(prog*100)}%</span><button onClick={()=>props.removeGoal(g.id)} style={{background:"transparent",border:"1px solid "+T.line,color:T.muted,borderRadius:6,padding:"4px 8px",fontSize:11,cursor:"pointer",fontFamily:SANS}}>x</button></div>
+            </div>
+            <div style={{height:5,background:T.line,borderRadius:99,overflow:"hidden"}}><div style={{height:"100%",width:(prog*100)+"%",background:prog>=1?T.green:T.brass,borderRadius:99}}></div></div>
+            <div style={{display:"flex",justifyContent:"space-between",marginTop:4}}><span style={{fontSize:11,fontFamily:MONO,color:T.muted}}>{fmt(totals.invested)}</span><span style={{fontSize:11,fontFamily:MONO,color:T.muted}}>{fmt(g.target)}</span></div>
+          </div>;
+        })}
+      </Card>
+      <Card>
+        <div style={{fontFamily:SANS,fontSize:16,fontWeight:600,color:T.ink,marginBottom:14}}>Add investment</div>
+        <Label>Amount</Label>
+        <input inputMode="decimal" type="number" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0" style={Object.assign({},inp(T),{fontFamily:MONO,fontSize:19})}/>
+        <div style={{display:"flex",gap:8,margin:"12px 0",flexWrap:"wrap"}}>{FUNDS.map(c=><Chip key={c} active={fund===c} onClick={()=>setFund(c)}>{c}</Chip>)}</div>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div><Label>Date</Label><input type="date" value={date} onChange={e=>setDate(e.target.value)} style={inp(T)}/></div>
+          <div><Label>Note</Label><input value={note} onChange={e=>setNote(e.target.value)} placeholder="Units, price..." style={inp(T)}/></div>
+        </div>
+        <button onClick={submit} disabled={!valid} style={{marginTop:14,width:"100%",padding:14,borderRadius:10,border:"none",cursor:valid?"pointer":"default",background:valid?T.ink:T.line,color:valid?T.bg:T.muted,fontWeight:600,fontSize:14.5,fontFamily:SANS}}>Add investment</button>
+      </Card>
+      {alloc.length>0 && <Card><Label>Allocation</Label><Donut data={alloc}/></Card>}
+      <ProjectionCard data={data} totals={totals} updateSettings={props.updateSettings}/>
+      <Card>
+        <Label>Contributions</Label>
+        {data.invest.length===0 && <div style={{color:T.muted,fontSize:13,fontFamily:SANS,padding:"16px 0",textAlign:"center"}}>No contributions yet.</div>}
+        {data.invest.map(x=><EntryRow key={x.id} title={x.fund+(x.note?" · "+x.note:"")} sub={x.date} amount={x.amount} color={T.brass} onDelete={()=>props.remove("invest",x.id)}/>)}
+      </Card>
+    </div>
+  );
+}
+
+function Settings(props){
+  var T=useT(); var data=props.data;
+  var s1=useState(Object.assign({},data.settings)), s=s1[0], setS=s1[1];
+  var c1=useState(false), confirmWipe=c1[0], setConfirmWipe=c1[1];
+  var m1=useState(""), msg=m1[0], setMsg=m1[1];
+  function setTheme(id){ setS(Object.assign({},s,{themeId:id})); props.updateSettings({themeId:id}); }
+  function nf(key,lbl,hint){ return <div style={{marginBottom:14}}><Label>{lbl}</Label><input inputMode="decimal" type="number" value={s[key]} onChange={e=>setS(Object.assign({},s,{[key]:e.target.value===""?"":Number(e.target.value)}))} style={Object.assign({},inp(T),{fontFamily:MONO})}/>{hint && <div style={{color:T.muted,fontSize:11.5,fontFamily:SANS,marginTop:4}}>{hint}</div>}</div>; }
+  function markBackup(){ try{ props.updateSettings({lastBackupISO:todayISO()}); }catch(e){} }
+  async function shareBackup(){
+    var json=JSON.stringify(data,null,2), fname="ahorro-backup-"+todayISO()+".json";
+    try{
+      if(navigator.share && navigator.canShare){ var file=new File([json],fname,{type:"application/json"}); if(navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:"Ahorro backup"}); markBackup(); setMsg("Shared. Choose Google Drive or Save to Files."); return; } }
+    }catch(e){ if(e&&e.name==="AbortError")return; }
+    exportData();
+  }
+  function exportData(){
+    try{ var blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}); var url=URL.createObjectURL(blob); var a=document.createElement("a"); a.href=url; a.download="ahorro-backup-"+todayISO()+".json"; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url); markBackup(); setMsg("Backup downloaded."); }catch(e){ setMsg("Export failed."); }
+  }
+  function importData(e){
+    var file=e.target.files&&e.target.files[0]; if(!file)return;
+    var reader=new FileReader();
+    reader.onload=function(ev){ try{ var parsed=JSON.parse(ev.target.result); if(!parsed||typeof parsed!=="object")throw new Error("bad"); props.persist(Object.assign({},DEFAULT,parsed,{settings:Object.assign({},DEFAULT.settings,parsed.settings||{}),goals:parsed.goals||[]})); setMsg("Backup restored."); setTimeout(props.close,700); }catch(err){ setMsg("That file couldn't be read."); } };
+    reader.readAsText(file);
+  }
+  function backupAgeText(){ var iso=data.settings.lastBackupISO; if(!iso)return "No backup yet."; var days=Math.floor((new Date(todayISO())-new Date(iso))/86400000); if(days<=0)return "Last backup: today."; if(days===1)return "Last backup: yesterday."; return "Last backup: "+days+" days ago."; }
+  return (
+    <div onClick={props.close} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",zIndex:50,display:"flex",alignItems:"flex-end"}}>
+      <div onClick={e=>e.stopPropagation()} style={{background:T.card,borderTop:"1px solid "+T.line,borderRadius:"16px 16px 0 0",padding:"20px 18px calc(24px + env(safe-area-inset-bottom))",width:"100%",maxHeight:"90vh",overflowY:"auto",boxSizing:"border-box"}}>
+        <div style={{fontFamily:SANS,fontSize:17,fontWeight:600,color:T.ink,marginBottom:18}}>Settings</div>
+        <div style={{marginBottom:18}}><Label>Fox name</Label><input value={s.foxName} maxLength={14} onChange={e=>setS(Object.assign({},s,{foxName:e.target.value}))} placeholder="Name your fox" style={inp(T)}/></div>
+        <Label>Theme</Label>
+        <div style={{display:"flex",gap:10,marginBottom:20,flexWrap:"wrap"}}>
+          {Object.keys(THEMES).map(id=>{ var th=THEMES[id]; var active=s.themeId===id;
+            return <button key={id} onClick={()=>setTheme(id)} style={{background:"none",border:"none",cursor:"pointer",padding:0,display:"flex",flexDirection:"column",alignItems:"center",gap:6}}>
+              <div style={{width:48,height:48,borderRadius:12,background:th.bg,border:"2px solid "+(active?th.green:T.line),display:"flex",alignItems:"center",justifyContent:"center",position:"relative",boxShadow:active?"0 0 0 3px "+th.green+"33":"none"}}>
+                <div style={{display:"flex",gap:3}}><span style={{width:9,height:9,borderRadius:"50%",background:th.green}}></span><span style={{width:9,height:9,borderRadius:"50%",background:th.brass}}></span><span style={{width:9,height:9,borderRadius:"50%",background:th.clay}}></span></div>
+                {active && <div style={{position:"absolute",top:-6,right:-6,width:18,height:18,borderRadius:"50%",background:th.green,display:"flex",alignItems:"center",justifyContent:"center"}}><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#0F140F" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>}
+              </div>
+              <span style={{fontSize:11,fontFamily:SANS,color:active?T.ink:T.muted,fontWeight:active?600:450}}>{th.name}</span>
+            </button>;
+          })}
+        </div>
+        {nf("razorpayPct","Razorpay fee %","Standard plan is 2%.")}
+        {nf("razorpayGstPct","GST on Razorpay fee %","Usually 18%, on the fee itself.")}
+        {nf("shopifyPct","Shopify transaction fee %","Set 0 if your plan doesn't charge per sale.")}
+        {nf("startingBalance","Starting balance","What you had before tracking began.")}
+        <button onClick={()=>{ props.persist(Object.assign({},data,{settings:Object.assign({},data.settings,{foxName:(s.foxName||"Kit").trim()||"Kit",razorpayPct:Number(s.razorpayPct)||0,razorpayGstPct:Number(s.razorpayGstPct)||0,shopifyPct:Number(s.shopifyPct)||0,startingBalance:Number(s.startingBalance)||0,themeId:s.themeId})})); props.close(); }} style={{width:"100%",padding:14,borderRadius:10,border:"none",background:T.ink,color:T.bg,fontWeight:600,fontSize:14.5,fontFamily:SANS,cursor:"pointer"}}>Save settings</button>
+        <div style={{marginTop:24,paddingTop:18,borderTop:"1px solid "+T.line}}>
+          <Label>Backup & restore</Label>
+          <div style={{color:T.muted,fontSize:11.5,fontFamily:SANS,marginBottom:12}}>Your data already saves on this device automatically. This is an extra copy for Drive / Files. {backupAgeText()}</div>
+          <button onClick={shareBackup} style={{width:"100%",padding:13,borderRadius:10,border:"none",background:T.green,color:"#0F140F",fontWeight:700,fontSize:13.5,fontFamily:SANS,cursor:"pointer"}}>Save backup to Drive / Files</button>
+          <div style={{display:"flex",gap:10,marginTop:10}}>
+            <button onClick={exportData} style={{flex:1,padding:11,borderRadius:10,border:"1px solid "+T.line,background:"transparent",color:T.inkDim,fontWeight:600,fontSize:12.5,fontFamily:SANS,cursor:"pointer"}}>Download file</button>
+            <label style={{flex:1,padding:11,borderRadius:10,border:"1px solid "+T.line,background:"transparent",color:T.inkDim,fontWeight:600,fontSize:12.5,fontFamily:SANS,cursor:"pointer",textAlign:"center"}}>Restore backup<input type="file" accept="application/json,.json" onChange={importData} style={{display:"none"}}/></label>
+          </div>
+          {msg && <div style={{marginTop:10,fontSize:12,fontFamily:SANS,color:T.green}}>{msg}</div>}
+        </div>
+        <button onClick={()=>{ if(confirmWipe){ props.persist(Object.assign({},DEFAULT,{settings:Object.assign({},DEFAULT.settings,{themeId:s.themeId,foxName:s.foxName})})); props.close(); } else setConfirmWipe(true); }} style={{width:"100%",marginTop:20,padding:12,borderRadius:10,border:"1px solid "+T.clay,background:confirmWipe?T.clay:"transparent",color:confirmWipe?"#fff":T.clay,fontWeight:600,fontSize:13,fontFamily:SANS,cursor:"pointer"}}>{confirmWipe?"Tap again — erases everything":"Erase all data"}</button>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
